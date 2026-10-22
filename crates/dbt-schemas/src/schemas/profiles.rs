@@ -1811,6 +1811,10 @@ pub struct MotherDuckDbConfig {
     pub sslrootcert: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect_timeout: Option<StringOrInteger>,
+    /// MotherDuck session settings applied to every endpoint connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[merge(strategy = merge_strategies_extend::overwrite_always)]
+    pub settings: Option<HashMap<String, YmlValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<StringOrInteger>,
     /// MotherDuck region. Required even with `host`: tokens are keyed by
@@ -1820,7 +1824,7 @@ pub struct MotherDuckDbConfig {
     /// database in the account. Default `single`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attach_mode: Option<String>,
-    /// Passed to the driver as `adbc.motherduck.session_name`.
+    /// Passed to the driver as `motherduck.session_name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_name: Option<String>,
 }

@@ -280,6 +280,13 @@ pub(crate) fn adbc_execute_with_options(
 
     let adapter_type = engine.adapter_type();
     let mut options = options;
+    match adapter_type {
+        AdapterType::MotherDuck => options.push((
+            dbt_adbc::postgres::USE_COPY.to_string(),
+            OptionValue::String("false".to_string()),
+        )),
+        _ => {}
+    }
     match (state, adapter_type) {
         (_, AdapterType::Databricks) => QueryTags::from_state(state)?
             .unwrap_or_default()
@@ -451,13 +458,12 @@ pub(crate) fn adbc_execute_with_options(
             return Ok((schema, Vec::new(), rows_affected));
         }
 
-        // Other adapters need execute()'s schema metadata (query_id, BigQuery
-        // row counts) that this path drops. DuckDB reports the rows a
-        // statement wrote only as the driver's rows_affected, and its result
-        // carries no metadata.
         if matches!(
             adapter_type,
-            AdapterType::Redshift | AdapterType::ClickHouse | AdapterType::DuckDB
+            AdapterType::Redshift
+                | AdapterType::ClickHouse
+                | AdapterType::DuckDB
+                | AdapterType::MotherDuck
         ) && !fetch
         {
             let rows_affected = stmt.execute_update()?;
