@@ -235,6 +235,9 @@ fn apply_connection_args(
     if let Some(name) = config.get_str_non_empty("session_name") {
         builder.with_named_option(dbt_adbc::motherduck::SESSION_NAME, name)?;
     }
+    // The endpoint rejects binary COPY for query results. Set this on the
+    // database so session init inherits it, not only later statements.
+    builder.with_named_option(dbt_adbc::postgres::USE_COPY, "false")?;
     Ok(builder)
 }
 
@@ -307,6 +310,15 @@ mod tests {
             other_option_value(&builder, dbt_adbc::motherduck::SESSION_NAME),
             None
         );
+        assert!(builder.other.iter().any(|(key, value)| {
+            matches!(
+                (key, value),
+                (
+                    adbc_core::options::OptionDatabase::Other(name),
+                    adbc_core::options::OptionValue::String(value),
+                ) if name == dbt_adbc::postgres::USE_COPY && value == "false"
+            )
+        }));
     }
 
     #[test]
