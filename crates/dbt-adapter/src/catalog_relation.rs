@@ -1495,23 +1495,6 @@ fn reject_unsupported_databricks_hive_model_fields(model: &Value) -> AdapterResu
     Ok(())
 }
 
-pub(crate) fn motherduck_attach_names(
-    catalog: &CatalogSpecView<'_>,
-) -> AdapterResult<(String, String)> {
-    let (database, alias) = catalog.motherduck_configured_names().ok_or_else(|| {
-        AdapterError::new(
-            AdapterErrorKind::Configuration,
-            format!(
-                "Catalog '{}' has no configuration for 'motherduck'",
-                catalog.name
-            ),
-        )
-    })?;
-    let database = database.unwrap_or(catalog.name);
-    let alias = alias.unwrap_or(database);
-    Ok((database.to_string(), alias.to_string()))
-}
-
 impl CatalogRelation {
     fn build_spark_with_catalogs(
         catalog: &CatalogSpecView<'_>,
@@ -1542,7 +1525,7 @@ impl CatalogRelation {
         catalog: &CatalogSpecView<'_>,
         catalog_name: &str,
     ) -> AdapterResult<CatalogRelation> {
-        let (database, catalog_database) = motherduck_attach_names(catalog)?;
+        let (database, catalog_database) = crate::engine::motherduck::attach_names(catalog)?;
 
         let mut adapter_properties = BTreeMap::new();
         adapter_properties.insert("database".to_string(), database);
