@@ -2478,8 +2478,7 @@ impl AdapterImpl {
             // TODO: Should we add the schema that was fetched here to the schema cache
             // to avoid further remote lookups?
             Bigquery => self.bigquery_get_columns_in_relation_via_adbc(state, relation),
-            MotherDuck => metadata::motherduck::relation_columns(self, state, relation)
-                .map(|columns| columns.into_iter().map(Arc::new).collect()),
+            MotherDuck => metadata::motherduck::relation_columns(self, state, relation),
             _ => self.get_columns_in_relation_via_macro(state, relation),
         }
     }
@@ -4069,13 +4068,14 @@ impl AdapterImpl {
                     })
                     .collect())
             }
-            Impl(MotherDuck, engine) => {
-                let describe_sql = metadata::motherduck::describe_query_sql(sql);
-                let batch =
-                    engine.execute(Some(state), conn.as_mut(), ctx, &describe_sql, token)?;
-                metadata::motherduck::columns_from_describe(&batch)
-                    .map(|columns| columns.into_iter().map(Arc::new).collect())
-            }
+            Impl(MotherDuck, engine) => metadata::motherduck::query_columns(
+                engine.as_ref(),
+                state,
+                conn.as_mut(),
+                ctx,
+                sql,
+                token,
+            ),
             Impl(_, engine) => {
                 let (_, table) = self.execute_inner(
                     Arc::clone(engine),

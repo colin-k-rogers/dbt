@@ -348,37 +348,33 @@ fn list_relations_sql(
 
     match adapter_type {
         AdapterType::MotherDuck => {
-            return motherduck::list_relations_sql(
-                quoting,
-                &db_schema.resolved_catalog,
-                &query_schema,
-            );
+            motherduck::list_relations_sql(quoting, &db_schema.resolved_catalog, &query_schema)
         }
-        _ => {}
+        _ => {
+            let catalog_predicate = if db_schema.resolved_catalog.is_empty() {
+                String::new()
+            } else {
+                // lower() on both sides makes the catalog match case-insensitive
+                // regardless of quoting config, so no quoting-dependent case folding
+                // is needed here (unlike the schema predicate).
+                format!(
+                    " AND lower(table_catalog) = lower('{}')",
+                    dbt_adapter_sql::literal::escape_string_literal(
+                        &db_schema.resolved_catalog,
+                        AdapterType::DuckDB
+                    ),
+                )
+            };
+
+            format!(
+                "SELECT table_catalog, table_schema, table_name, table_type \
+                 FROM information_schema.tables \
+                 WHERE table_schema = '{}'{}",
+                dbt_adapter_sql::literal::escape_string_literal(&query_schema, AdapterType::DuckDB),
+                catalog_predicate,
+            )
+        }
     }
-
-    let catalog_predicate = if db_schema.resolved_catalog.is_empty() {
-        String::new()
-    } else {
-        // lower() on both sides makes the catalog match case-insensitive
-        // regardless of quoting config, so no quoting-dependent case folding
-        // is needed here (unlike the schema predicate).
-        format!(
-            " AND lower(table_catalog) = lower('{}')",
-            dbt_adapter_sql::literal::escape_string_literal(
-                &db_schema.resolved_catalog,
-                AdapterType::DuckDB
-            ),
-        )
-    };
-
-    format!(
-        "SELECT table_catalog, table_schema, table_name, table_type \
-         FROM information_schema.tables \
-         WHERE table_schema = '{}'{}",
-        dbt_adapter_sql::literal::escape_string_literal(&query_schema, AdapterType::DuckDB),
-        catalog_predicate,
-    )
 }
 
 /// List all relations (tables, views) in a given schema.

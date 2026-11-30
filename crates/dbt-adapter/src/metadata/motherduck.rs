@@ -1,41 +1,47 @@
+use std::sync::Arc;
+
 use arrow_array::{RecordBatch, StringArray};
 use dbt_adapter_core::AdapterType;
-use dbt_common::cancellation::CancellationToken;
 use dbt_adapter_engine::record_batch::RecordBatchExt;
+use dbt_adbc::{Connection, QueryCtx};
+use dbt_common::cancellation::CancellationToken;
 use dbt_schemas::schemas::common::ResolvedQuoting;
 use dbt_schemas::schemas::relations::base::BaseRelation;
 use minijinja::State;
 
-use crate::AdapterResult;
 use crate::adapter::adapter_impl::AdapterImpl;
 use crate::column::Column;
 use crate::query_ctx::{node_id_from_state, query_ctx_from_state};
+use crate::{AdapterEngine, AdapterResult};
 
-fn execute_sql(
-    adapter: &AdapterImpl,
+pub(crate) fn query_columns(
+    engine: &dyn AdapterEngine,
     state: &State,
-    description: &str,
+    conn: &mut dyn Connection,
+    ctx: &QueryCtx,
     sql: &str,
-) -> AdapterResult<RecordBatch> {
-    let mut conn = adapter.borrow_tlocal_connection(Some(state), node_id_from_state(state))?;
-    let ctx = query_ctx_from_state(state)?.with_desc(description);
-    adapter.engine().execute(
-        Some(state),
-        conn.as_mut(),
-        &ctx,
-        sql,
-        CancellationToken::never_cancels(),
-    )
+    token: CancellationToken,
+) -> AdapterResult<Vec<Arc<Column>>> {
+    let describe_sql = describe_query_sql(sql);
+    let batch = engine.execute(Some(state), conn, ctx, &describe_sql, token)?;
+    columns_from_describe(&batch)
 }
 
 pub(crate) fn relation_columns(
     adapter: &AdapterImpl,
     state: &State,
     relation: &dyn BaseRelation,
-) -> AdapterResult<Vec<Column>> {
-    let sql = describe_query_sql(&relation.render_self_as_str());
-    let batch = execute_sql(adapter, state, "get_columns_in_relation", &sql)?;
-    columns_from_describe(&batch)
+) -> AdapterResult<Vec<Arc<Column>>> {
+    let mut conn = adapter.borrow_tlocal_connection(Some(state), node_id_from_state(state))?;
+    let ctx = query_ctx_from_state(state)?.with_desc("get_columns_in_relation");
+    query_columns(
+        adapter.engine().as_ref(),
+        state,
+        conn.as_mut(),
+        &ctx,
+        &relation.render_self_as_str(),
+        CancellationToken::never_cancels(),
+    )
 }
 
 pub(crate) fn list_relations_sql(quoting: ResolvedQuoting, catalog: &str, schema: &str) -> String {
@@ -74,30 +80,32 @@ pub(crate) fn describe_query_sql(sql: &str) -> String {
     format!("DESCRIBE {}", sql.trim().trim_end_matches(';'))
 }
 
-pub(crate) fn columns_from_describe(describe_result: &RecordBatch) -> AdapterResult<Vec<Column>> {
+pub(crate) fn columns_from_describe(
+    describe_result: &RecordBatch,
+) -> AdapterResult<Vec<Arc<Column>>> {
     let column_names = describe_result.column_values::<StringArray>("column_name")?;
     let data_types = describe_result.column_values::<StringArray>("column_type")?;
 
     Ok((0..describe_result.num_rows())
         .map(|i| {
-            Column::new(
+            Arc::new(Column::new(
                 AdapterType::MotherDuck,
                 column_names.value(i).to_string(),
                 data_types.value(i).to_string(),
                 None,
                 None,
                 None,
-            )
+            ))
         })
         .collect())
 }
 
 fn name_eq(column: &str, value: &str, quoted: bool) -> String {
-    let value = dbt_adapter_sql::literal::escape_string_literal(value, AdapterType::MotherDuck);
+    let literal = dbt_adapter_sql::literal::quote_string_literal(value, AdapterType::MotherDuck);
     if quoted {
-        format!("{column} = '{value}'")
+        format!("{column} = {literal}")
     } else {
-        format!("lower({column}) = lower('{value}')")
+        format!("lower({column}) = lower({literal})")
     }
 }
 
@@ -105,9 +113,7 @@ fn database_eq(database: &str) -> String {
     if database.is_empty() {
         String::new()
     } else {
-        let database =
-            dbt_adapter_sql::literal::escape_string_literal(database, AdapterType::MotherDuck);
-        format!("lower(database_name) = lower('{database}')")
+        name_eq("database_name", database, false)
     }
 }
 
