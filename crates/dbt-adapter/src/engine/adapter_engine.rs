@@ -280,14 +280,11 @@ pub(crate) fn adbc_execute_with_options(
 
     let adapter_type = engine.adapter_type();
     let mut options = options;
-    match adapter_type {
-        AdapterType::MotherDuck => options.push((
+    match (state, adapter_type) {
+        (_, AdapterType::MotherDuck) => options.push((
             dbt_adbc::postgres::USE_COPY.to_string(),
             OptionValue::String("false".to_string()),
         )),
-        _ => {}
-    }
-    match (state, adapter_type) {
         (_, AdapterType::Databricks) => QueryTags::from_state(state)?
             .unwrap_or_default()
             .for_each_stmt_option(|name, value| {
@@ -458,17 +455,18 @@ pub(crate) fn adbc_execute_with_options(
             return Ok((schema, Vec::new(), rows_affected));
         }
 
-        if matches!(
-            adapter_type,
+        match adapter_type {
             AdapterType::Redshift
-                | AdapterType::ClickHouse
-                | AdapterType::DuckDB
-                | AdapterType::MotherDuck
-        ) && !fetch
-        {
-            let rows_affected = stmt.execute_update()?;
-            token.check_cancellation()?;
-            return Ok((Arc::new(Schema::empty()), Vec::new(), rows_affected));
+            | AdapterType::ClickHouse
+            | AdapterType::DuckDB
+            | AdapterType::MotherDuck
+                if !fetch =>
+            {
+                let rows_affected = stmt.execute_update()?;
+                token.check_cancellation()?;
+                return Ok((Arc::new(Schema::empty()), Vec::new(), rows_affected));
+            }
+            _ => {}
         }
 
         let t_exec = std::time::Instant::now();

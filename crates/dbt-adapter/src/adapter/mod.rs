@@ -3905,7 +3905,7 @@ impl Adapter {
                 let auto_begin = iter
                     .next_kwarg::<Option<bool>>("auto_begin")?
                     .unwrap_or(false);
-                let mut fetch = iter.next_kwarg::<Option<bool>>("fetch")?.unwrap_or(false);
+                let fetch = iter.next_kwarg::<Option<bool>>("fetch")?.unwrap_or(false);
                 let limit = iter.next_kwarg::<Option<i64>>("limit")?;
                 let options = if let Some(value) = iter.next_kwarg::<Option<Value>>("options")? {
                     let options = HashMap::<String, String>::deserialize(value).map_err(|e| {
@@ -3938,19 +3938,14 @@ impl Adapter {
                         .filter(|stmt| !splitter.is_empty(stmt, self.adapter_type()))
                         .count()
                 };
-                match self.adapter_type() {
-                    AdapterType::MotherDuck => {
-                        if statement_count() != 1 {
-                            fetch = false;
-                        }
+                let fetch = fetch && {
+                    let is_update =
+                        dbt_adapter_sql::statements::is_update_statement(sql, self.adapter_type());
+                    match self.adapter_type() {
+                        AdapterType::MotherDuck => statement_count() == 1 && !is_update,
+                        _ => !(is_update && statement_count() <= 1),
                     }
-                    _ if dbt_adapter_sql::statements::is_update_statement(sql, self.adapter_type())
-                        && statement_count() <= 1 =>
-                    {
-                        fetch = false;
-                    }
-                    _ => {}
-                }
+                };
 
                 let (response, table) =
                     self.execute(state, None, sql, auto_begin, fetch, limit, options)?;

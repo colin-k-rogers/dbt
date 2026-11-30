@@ -2100,10 +2100,10 @@ impl AdapterImpl {
 
         // All-platform features.
         if name == "transactions" {
-            if self.adapter_type() == DuckDB && duckdb_is_motherduck(self.engine().get_config()) {
-                return Ok(Some(false));
-            }
-            return Ok(Some(true));
+            return Ok(Some(match self.adapter_type() {
+                DuckDB => !duckdb_is_motherduck(self.engine().get_config()),
+                _ => true,
+            }));
         }
 
         // platform-specific features.
