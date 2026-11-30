@@ -333,18 +333,6 @@ pub(crate) fn dispatch_search_packages(
     }
 }
 
-/// Returns the parent adapter used for macro inheritance.
-pub fn get_parent_adapter(dialect: &str) -> Option<&'static str> {
-    match dialect {
-        "redshift" => Some("postgres"),
-        "databricks" => Some("spark"),
-        // Lake compute defines no macros of its own. MotherDuck ships the
-        // dbt-motherduck package and must not fall through to dbt-duckdb.
-        "lakecompute" => Some("duckdb"),
-        _ => None,
-    }
-}
-
 /// Helper method to get adapter prefixes including parents
 pub fn get_adapter_prefixes(dialect: &str) -> Vec<String> {
     let mut prefixes = Vec::new();
