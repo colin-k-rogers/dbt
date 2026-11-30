@@ -93,7 +93,7 @@ pub(crate) fn columns_from_describe(describe_result: &RecordBatch) -> AdapterRes
 }
 
 fn name_eq(column: &str, value: &str, quoted: bool) -> String {
-    let value = dbt_adapter_sql::ident::escape_string_literal(value, AdapterType::MotherDuck);
+    let value = dbt_adapter_sql::literal::escape_string_literal(value, AdapterType::MotherDuck);
     if quoted {
         format!("{column} = '{value}'")
     } else {
@@ -106,7 +106,7 @@ fn database_eq(database: &str) -> String {
         String::new()
     } else {
         let database =
-            dbt_adapter_sql::ident::escape_string_literal(database, AdapterType::MotherDuck);
+            dbt_adapter_sql::literal::escape_string_literal(database, AdapterType::MotherDuck);
         format!("lower(database_name) = lower('{database}')")
     }
 }

@@ -348,7 +348,7 @@ fn list_relations_sql(
 
     match adapter_type {
         AdapterType::MotherDuck => {
-            return crate::metadata::motherduck::list_relations_sql(
+            return motherduck::list_relations_sql(
                 quoting,
                 &db_schema.resolved_catalog,
                 &query_schema,
@@ -924,7 +924,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let columns = super::motherduck::columns_from_describe(&batch).unwrap();
+        let columns = motherduck::columns_from_describe(&batch).unwrap();
         assert_eq!(columns[0].name(), "id");
         assert_eq!(columns[0].dtype(), "BIGINT");
         assert_eq!(columns[1].name(), "payload");
