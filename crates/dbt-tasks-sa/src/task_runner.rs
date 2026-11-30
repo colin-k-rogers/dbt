@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use dbt_adapter::response::AdapterResponse;
 use dbt_adapter::{Adapter, AdapterStore};
+use dbt_adapter_core::AdapterType;
 use dbt_common::FsError;
 use dbt_common::FsResult;
 use dbt_common::cancellation::CancellationToken;
@@ -50,7 +51,6 @@ use crate::run_operation::run_operation_on_run_with_ctx;
 use crate::task::effective_unit_test_execute;
 use crate::utils::filter_missing_schemas;
 use crate::utils::get_catalog_schemas_and_ids_by_adapter;
-use crate::utils::include_motherduck_temp_schema;
 use crate::utils::register_catalog_schemas_remote;
 use crate::visitor::visit_parallel;
 use crate::visitor::visit_sequential;
@@ -289,7 +289,12 @@ impl TaskRunner {
         );
         // One adapter at a time, so a recorded run keeps its order.
         for (adapter_type, mut selected_catalog_schemas) in groups {
-            include_motherduck_temp_schema(adapter_type, &mut selected_catalog_schemas);
+            match adapter_type {
+                AdapterType::MotherDuck => {
+                    crate::motherduck::include_temp_schema(&mut selected_catalog_schemas);
+                }
+                _ => {}
+            }
             let adapter = ctx.adapter_store().get(adapter_type)?;
             let mut group_context = ctx.base_context_overlay();
             ctx.adapter_globals()
