@@ -357,9 +357,9 @@ pub fn get_adapter_prefixes(dialect: &str) -> Vec<String> {
         "redshift" => prefixes.push("postgres".to_string()),
         "databricks" => prefixes.push("spark".to_string()),
         // `AdapterType::LakeCompute` renders as `lakecompute`; lake compute defines no
-        // macros of its own and inherits DuckDB's. MotherDuck does too until its own
-        // package stops searching DuckDB.
-        "lakecompute" | "motherduck" => prefixes.push("duckdb".to_string()),
+        // macros of its own and inherits DuckDB's. MotherDuck ships dbt-motherduck
+        // and does not search dbt-duckdb.
+        "lakecompute" => prefixes.push("duckdb".to_string()),
         _ => {}
     }
 
@@ -424,7 +424,7 @@ pub fn get_internal_packages(dialect: &str) -> Vec<String> {
         "redshift" => internal_packages.push("dbt_postgres".to_string()),
         "databricks" => internal_packages.push("dbt_spark".to_string()),
         // See `get_adapter_prefixes`: lake compute has no macro package of its own.
-        "lakecompute" | "motherduck" => internal_packages.push("dbt_duckdb".to_string()),
+        "lakecompute" => internal_packages.push("dbt_duckdb".to_string()),
         _ => {}
     }
     internal_packages.push("dbt".to_string());
