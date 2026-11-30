@@ -275,12 +275,29 @@ fn incremental_harness(adapter_type: AdapterType, strategy_sql: &'static str) ->
     harness
         .mock()
         .on("build_catalog_relation", |_| Ok(catalog_relation()));
-    harness.mock().on("get_columns_in_relation", |_| {
-        Ok(Value::from_serialize(vec![BTreeMap::from([
-            ("name", Value::from("id")),
-            ("quoted", Value::from("\"id\"")),
-            ("dtype", Value::from("integer")),
-        ])]))
+    harness.mock().on("get_columns_in_relation", move |_| {
+        Ok(Value::from(vec![Value::from_object(
+            dbt_adapter::column::Column::new(
+                adapter_type,
+                "id".to_string(),
+                "INTEGER".to_string(),
+                None,
+                None,
+                None,
+            ),
+        )]))
+    });
+    harness.mock().on("get_column_schema_from_query", move |_| {
+        Ok(Value::from(vec![Value::from_object(
+            dbt_adapter::column::Column::new(
+                adapter_type,
+                "id".to_string(),
+                "INTEGER".to_string(),
+                None,
+                None,
+                None,
+            ),
+        )]))
     });
     harness
         .mock()

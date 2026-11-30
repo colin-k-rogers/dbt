@@ -2189,7 +2189,7 @@ impl AdapterImpl {
         temp_schema: &str,
     ) -> AdapterResult<BTreeMap<String, Value>> {
         match self.adapter_type() {
-            AdapterType::MotherDuck => Ok(super::motherduck::temp_relation_path(
+            MotherDuck => Ok(super::motherduck::temp_relation_path(
                 database,
                 identifier,
                 batch_id,
