@@ -673,7 +673,7 @@ fn values_match(actual: &Option<String>, expected: &Expected) -> bool {
 }
 
 fn escape_sql(value: &str) -> String {
-    dbt_adapter_sql::ident::escape_string_literal(value, AdapterType::MotherDuck)
+    dbt_adapter_sql::literal::escape_string_literal(value, AdapterType::MotherDuck)
 }
 
 fn python_list(items: &[String]) -> String {
