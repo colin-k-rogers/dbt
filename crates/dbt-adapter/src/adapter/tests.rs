@@ -1315,7 +1315,7 @@ mod execute_inner_txn {
             adapter_type,
             auth_for_backend(backend_of(adapter_type)).into(),
             AdapterConfig::new(config),
-            dbt_schemas::schemas::relations::DEFAULT_RESOLVED_QUOTING,
+            DEFAULT_RESOLVED_QUOTING,
             QueryCommentConfig::from_query_comment(None, adapter_type, false, None),
             Arc::new(DefaultTypeOps::new(adapter_type)),
             Arc::new(DefaultStmtSplitter),

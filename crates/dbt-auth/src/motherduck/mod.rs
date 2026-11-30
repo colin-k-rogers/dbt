@@ -87,9 +87,7 @@ fn parse_auth<'a>(
         ));
     }
 
-    let method = config
-        .get_str_non_empty("method")
-        .ok_or_else(|| AuthError::config("Missing required 'method' field in MotherDuck config"))?;
+    let method = config.get_str("method").unwrap_or("token");
 
     let region = config.get_str_non_empty("region").ok_or_else(|| {
         AuthError::config("region is required: MotherDuck tokens are keyed by region")
@@ -500,6 +498,19 @@ mod tests {
             let err = configure(mapping).expect_err("invalid value");
             assert_eq!(err.msg(), expected);
         }
+    }
+
+    #[test]
+    fn defaults_to_token_when_method_is_omitted_and_rejects_empty_method() {
+        let mut omitted = config().repr().clone();
+        omitted.remove("method");
+        let builder = configure(omitted).expect("omitted method defaults to token");
+        assert_eq!(builder.password.as_deref(), Some("secret/token"));
+
+        let mut empty = config().repr().clone();
+        empty.insert("method".into(), "".into());
+        let err = configure(empty).expect_err("empty method");
+        assert_contains!(err.msg(), "not supported");
     }
 
     #[test]

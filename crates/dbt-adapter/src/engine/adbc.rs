@@ -1172,9 +1172,17 @@ mod motherduck_live_tests {
     use crate::sql_types::DefaultTypeOps;
     use crate::stmt_splitter::DefaultStmtSplitter;
 
+    fn region_from_host(host: &str) -> Option<String> {
+        Some(
+            host.trim_end_matches('.')
+                .strip_prefix("pg.")?
+                .strip_suffix(".motherduck.com")?
+                .to_ascii_lowercase(),
+        )
+    }
+
     fn live_config() -> Option<AdapterConfig> {
         let required = [
-            ("host", "DBT_MOTHERDUCK_HOST"),
             ("token", "MOTHERDUCK_TOKEN"),
             ("database", "DBT_MOTHERDUCK_DATABASE"),
         ];
@@ -1185,6 +1193,21 @@ mod motherduck_live_tests {
                 return None;
             };
             mapping.insert(field.into(), value.into());
+        }
+        let host = std::env::var("DBT_MOTHERDUCK_HOST")
+            .ok()
+            .filter(|h| !h.is_empty());
+        let region = std::env::var("DBT_MOTHERDUCK_REGION")
+            .ok()
+            .filter(|r| !r.is_empty())
+            .or_else(|| host.as_deref().and_then(region_from_host));
+        let Some(region) = region else {
+            eprintln!("skipping: DBT_MOTHERDUCK_REGION or DBT_MOTHERDUCK_HOST is not set");
+            return None;
+        };
+        mapping.insert("region".into(), region.into());
+        if let Some(host) = host {
+            mapping.insert("host".into(), host.into());
         }
         mapping.insert("schema".into(), "main".into());
         mapping.insert(

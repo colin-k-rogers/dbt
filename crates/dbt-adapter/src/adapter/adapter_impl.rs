@@ -2103,9 +2103,6 @@ impl AdapterImpl {
             if self.adapter_type() == DuckDB && duckdb_is_motherduck(self.engine().get_config()) {
                 return Ok(Some(false));
             }
-            if self.adapter_type() == MotherDuck {
-                return Ok(Some(false));
-            }
             return Ok(Some(true));
         }
 

@@ -38,9 +38,9 @@ fn init_sql(config: &AdapterConfig) -> AdapterResult<Vec<String>> {
                     ));
                 }
             };
-            let name = dbt_adapter_sql::ident::quote_identifier(name, AdapterType::MotherDuck);
+            let name = crate::adapter::adapter_impl::quote_ident(AdapterType::MotherDuck, name);
             let value =
-                dbt_adapter_sql::ident::escape_string_literal(&value, AdapterType::MotherDuck);
+                dbt_adapter_sql::literal::escape_string_literal(&value, AdapterType::MotherDuck);
             Ok(format!("SET {name} = '{value}'"))
         })
         .collect()
