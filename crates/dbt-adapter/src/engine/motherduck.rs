@@ -86,8 +86,8 @@ fn catalog_attach_sql(view: &DbtCatalogsView<'_>) -> AdapterResult<Vec<InitState
         }
 
         let database =
-            dbt_adapter_sql::ident::escape_string_literal(&database, AdapterType::MotherDuck);
-        let alias = dbt_adapter_sql::ident::quote_identifier(&alias, AdapterType::MotherDuck);
+            dbt_adapter_sql::literal::escape_string_literal(&database, AdapterType::MotherDuck);
+        let alias = crate::adapter::adapter_impl::quote_ident(AdapterType::MotherDuck, &alias);
         statements.push(InitStatement {
             sql: format!("ATTACH IF NOT EXISTS 'md:{database}' AS {alias}"),
             catalog: Some(catalog.name.to_string()),
