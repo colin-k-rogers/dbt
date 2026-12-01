@@ -76,7 +76,7 @@ fn catalog_attach_sql(view: &DbtCatalogsView<'_>) -> AdapterResult<Vec<InitState
         .iter()
         .filter(|catalog| catalog.catalog_type == CatalogType::MotherDuck)
     {
-        let (database, alias) = crate::catalog_relation::motherduck_attach_names(catalog)?;
+        let (database, alias) = attach_names(catalog)?;
         let collision_key = alias.to_lowercase();
         if let Some(prior) = seen_aliases.insert(collision_key, catalog.name) {
             return Err(config_error(format!(
@@ -85,11 +85,13 @@ fn catalog_attach_sql(view: &DbtCatalogsView<'_>) -> AdapterResult<Vec<InitState
             )));
         }
 
-        let database =
-            dbt_adapter_sql::literal::escape_string_literal(&database, AdapterType::MotherDuck);
+        let target = dbt_adapter_sql::literal::quote_string_literal(
+            &format!("md:{database}"),
+            AdapterType::MotherDuck,
+        );
         let alias = crate::adapter::adapter_impl::quote_ident(AdapterType::MotherDuck, &alias);
         statements.push(InitStatement {
-            sql: format!("ATTACH IF NOT EXISTS 'md:{database}' AS {alias}"),
+            sql: format!("ATTACH IF NOT EXISTS {target} AS {alias}"),
             catalog: Some(catalog.name.to_string()),
         });
     }
