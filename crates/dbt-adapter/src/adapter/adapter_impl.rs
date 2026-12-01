@@ -2195,6 +2195,14 @@ impl AdapterImpl {
                 batch_id,
                 temp_schema,
             )),
+            DuckDB => Ok(BTreeMap::from([
+                ("database".to_owned(), Value::from(database)),
+                ("schema".to_owned(), Value::from("dbt_temp")),
+                (
+                    "identifier".to_owned(),
+                    Value::from(format!("{identifier}__{batch_id}")),
+                ),
+            ])),
             other => unimplemented!("get_temp_relation_path unimplemented for {other}"),
         }
     }
