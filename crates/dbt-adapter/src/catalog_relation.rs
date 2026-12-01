@@ -1256,11 +1256,8 @@ fn from_model_config_and_catalogs_default(
         (AdapterType::Bigquery, CatalogType::BiglakeMetastore) => {
             CatalogRelation::build_bigquery_biglake_with_catalogs(model, catalog, &catalog_name)
         }
-        (AdapterType::MotherDuck, CatalogType::MotherDuck) => {
+        (AdapterType::MotherDuck, CatalogType::MotherDuck | CatalogType::DuckLake) => {
             CatalogRelation::build_motherduck_with_catalogs(catalog, &catalog_name)
-        }
-        (AdapterType::MotherDuck, CatalogType::DuckLake) => {
-            CatalogRelation::build_motherduck_ducklake_with_catalogs(catalog, &catalog_name)
         }
         // Horizon/Unity are Iceberg REST under the hood; with duckdb 1.5.4's
         // write-compat ATTACH options they are writable, so models may target
@@ -1498,76 +1495,6 @@ fn reject_unsupported_databricks_hive_model_fields(model: &Value) -> AdapterResu
     Ok(())
 }
 
-/// `(account database, attach alias)` for a `type: ducklake` catalog on MotherDuck.
-///
-/// `metadata_path` is the MotherDuck database name (`md:` optional). Local DuckLake
-/// file options are rejected: this path attaches an existing account database.
-pub(crate) fn motherduck_ducklake_attach_names(
-    catalog: &CatalogSpecView<'_>,
-) -> AdapterResult<(String, String)> {
-    let duckdb = require_platform_block(catalog, catalog.name, "duckdb")?;
-    for key in [
-        "data_path",
-        "metadata_schema",
-        "metadata_catalog",
-        "data_inlining_row_limit",
-        "create_if_not_exists",
-        "read_only",
-        "encrypted",
-        "automatic_migration",
-        "override_data_path",
-    ] {
-        if duckdb.get(yml::Value::from(key)).is_some() {
-            return Err(AdapterError::new(
-                AdapterErrorKind::Configuration,
-                format!(
-                    "Catalog '{}' is a MotherDuck DuckLake database. '{key}' applies to a local DuckLake file and is not supported; set metadata_path to the account database name",
-                    catalog.name
-                ),
-            ));
-        }
-    }
-
-    let metadata_path = get_yaml_str(duckdb, "metadata_path").ok_or_else(|| {
-        AdapterError::new(
-            AdapterErrorKind::Configuration,
-            format!(
-                "Catalog '{}' duckdb config requires 'metadata_path'",
-                catalog.name
-            ),
-        )
-    })?;
-    let database = metadata_path.strip_prefix("md:").unwrap_or(metadata_path);
-    if database.is_empty()
-        || database.contains('/')
-        || database.contains('\\')
-        || database.contains(':')
-        || database.to_ascii_lowercase().ends_with(".ducklake")
-    {
-        return Err(AdapterError::new(
-            AdapterErrorKind::Configuration,
-            format!(
-                "Catalog '{}' metadata_path '{metadata_path}' must be a MotherDuck database name, not a local DuckLake file",
-                catalog.name
-            ),
-        ));
-    }
-
-    let alias = catalog
-        .resolved_attach_alias()
-        .filter(|alias| !alias.is_empty())
-        .ok_or_else(|| {
-            AdapterError::new(
-                AdapterErrorKind::Configuration,
-                format!(
-                    "Catalog '{}' DuckLake attach alias is empty after sanitization",
-                    catalog.name
-                ),
-            )
-        })?;
-    Ok((database.to_string(), alias))
-}
-
 impl CatalogRelation {
     fn build_spark_with_catalogs(
         catalog: &CatalogSpecView<'_>,
@@ -1598,48 +1525,33 @@ impl CatalogRelation {
         catalog: &CatalogSpecView<'_>,
         catalog_name: &str,
     ) -> AdapterResult<CatalogRelation> {
-        let (database, catalog_database) = crate::engine::motherduck::attach_names(catalog)?;
-
         let mut adapter_properties = BTreeMap::new();
-        adapter_properties.insert("database".to_string(), database);
-        adapter_properties.insert("attached_database".to_string(), catalog_database.clone());
+        let catalog_database = match catalog.catalog_type {
+            CatalogType::MotherDuck => {
+                let (database, alias) = crate::engine::motherduck::attach_names(catalog)?;
+                adapter_properties.insert("database".to_string(), database);
+                adapter_properties.insert("attached_database".to_string(), alias.clone());
+                alias
+            }
+            CatalogType::DuckLake => {
+                let (database, alias) = crate::engine::motherduck::ducklake_attach_names(catalog)?;
+                adapter_properties.insert("database".to_string(), database.clone());
+                adapter_properties.insert("metadata_path".to_string(), database);
+                adapter_properties.insert("attached_database".to_string(), alias.clone());
+                alias
+            }
+            other => unreachable!("unsupported MotherDuck catalog type: {other:?}"),
+        };
 
         Ok(CatalogRelation {
             adapter_type: AdapterType::MotherDuck,
             catalog_name: Some(catalog_name.to_string()),
             integration_name: None,
-            catalog_type: CatalogType::MotherDuck,
+            catalog_type: catalog.catalog_type,
             table_format: catalog.table_format,
             file_format: None,
             external_volume: None,
             catalog_database: Some(catalog_database),
-            lakehouse_catalog: None,
-            base_location: None,
-            adapter_properties,
-            is_transient: None,
-        })
-    }
-
-    fn build_motherduck_ducklake_with_catalogs(
-        catalog: &CatalogSpecView<'_>,
-        catalog_name: &str,
-    ) -> AdapterResult<CatalogRelation> {
-        let (database, alias) = motherduck_ducklake_attach_names(catalog)?;
-
-        let mut adapter_properties = BTreeMap::new();
-        adapter_properties.insert("database".to_string(), database.clone());
-        adapter_properties.insert("metadata_path".to_string(), database);
-        adapter_properties.insert("attached_database".to_string(), alias.clone());
-
-        Ok(CatalogRelation {
-            adapter_type: AdapterType::MotherDuck,
-            catalog_name: Some(catalog_name.to_string()),
-            integration_name: None,
-            catalog_type: CatalogType::DuckLake,
-            table_format: catalog.table_format,
-            file_format: None,
-            external_volume: None,
-            catalog_database: Some(alias),
             lakehouse_catalog: None,
             base_location: None,
             adapter_properties,

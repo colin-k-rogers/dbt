@@ -499,9 +499,7 @@ impl CatalogsViewDuckDbExt for DbtCatalogsView<'_> {
             if catalog.catalog_type != CatalogType::DuckLake {
                 return None;
             }
-            let Ok((account, _)) =
-                crate::catalog_relation::motherduck_ducklake_attach_names(catalog)
-            else {
+            let Ok((account, _)) = crate::engine::motherduck::ducklake_attach_names(catalog) else {
                 return None;
             };
             account
