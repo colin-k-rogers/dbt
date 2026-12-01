@@ -1294,7 +1294,7 @@ catalogs:
                 token.clone(),
             )?;
             assert_eq!(
-                attached.column(0).as_string::<i32>().value(0),
+                attached.column(0).as_string_view().value(0),
                 ATTACH_TEST_ALIAS
             );
         }
