@@ -3905,7 +3905,7 @@ impl Adapter {
                 let auto_begin = iter
                     .next_kwarg::<Option<bool>>("auto_begin")?
                     .unwrap_or(false);
-                let mut fetch = iter.next_kwarg::<Option<bool>>("fetch")?.unwrap_or(false);
+                let fetch = iter.next_kwarg::<Option<bool>>("fetch")?.unwrap_or(false);
                 let limit = iter.next_kwarg::<Option<i64>>("limit")?;
                 let options = if let Some(value) = iter.next_kwarg::<Option<Value>>("options")? {
                     let options = HashMap::<String, String>::deserialize(value).map_err(|e| {
@@ -3927,20 +3927,25 @@ impl Adapter {
 
                 // dbt.run_query always passes fetch=true. We try to guess whether to actually
                 // fetch the resulting record batch based on the statement SQL contents.
-                if dbt_adapter_sql::statements::is_update_statement(sql, self.adapter_type()) {
+                //
+                // MotherDuck scripts are not fetched: the driver splits them only when
+                // execute_update is used. A single statement still returns rows.
+                let statement_count = || {
                     let splitter = self.engine().splitter();
-                    let statement_count = splitter
+                    splitter
                         .split(sql, self.adapter_type())
                         .into_iter()
                         .filter(|stmt| !splitter.is_empty(stmt, self.adapter_type()))
-                        .count();
-
-                    // we conservatively assume it's not an update statement if the executed SQL
-                    // has multiple statements
-                    if statement_count <= 1 {
-                        fetch = false;
+                        .count()
+                };
+                let fetch = fetch && {
+                    let is_update =
+                        dbt_adapter_sql::statements::is_update_statement(sql, self.adapter_type());
+                    match self.adapter_type() {
+                        AdapterType::MotherDuck => statement_count() == 1 && !is_update,
+                        _ => !(is_update && statement_count() <= 1),
                     }
-                }
+                };
 
                 let (response, table) =
                     self.execute(state, None, sql, auto_begin, fetch, limit, options)?;
