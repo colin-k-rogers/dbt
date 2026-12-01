@@ -362,6 +362,9 @@ fn non_empty_seed_uses_batched_parameterized_insert() {
     harness.mock().on("quote_seed_column", |args| {
         Ok(args.first().cloned().unwrap_or(Value::UNDEFINED))
     });
+    harness
+        .mock()
+        .on("get_binding_char", |_| Ok(Value::from("?")));
     harness.mock().on("add_query", |_| Ok(Value::UNDEFINED));
 
     let agate_table = Value::from_serialize(BTreeMap::from([
@@ -391,10 +394,10 @@ fn non_empty_seed_uses_batched_parameterized_insert() {
         .next()
         .expect("non-empty seed should execute an INSERT");
     let sql = add_query.args[0].as_str().expect("first argument is SQL");
-    assert_eq!(sql.matches("%s").count(), 4, "{sql}");
+    assert_eq!(sql.matches('?').count(), 4, "{sql}");
     assert!(sql.to_lowercase().contains("insert into"), "{sql}");
     assert!(!sql.to_lowercase().contains("copy"), "{sql}");
-    assert!(rendered.contains("%s"), "{rendered}");
+    assert!(rendered.contains('?'), "{rendered}");
     calls.assert_not_called("get_seed_file_path");
 }
 
