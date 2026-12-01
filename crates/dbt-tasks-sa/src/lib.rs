@@ -21,6 +21,7 @@ pub mod injected;
 pub mod injected_kinds;
 pub mod materialize;
 pub mod microbatch;
+pub mod motherduck;
 pub mod node_run;
 pub mod register_seeds;
 mod render_trace_parquet;

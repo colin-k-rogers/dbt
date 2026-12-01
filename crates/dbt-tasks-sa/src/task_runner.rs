@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use dbt_adapter::response::AdapterResponse;
 use dbt_adapter::{Adapter, AdapterStore};
+use dbt_adapter_core::AdapterType;
 use dbt_common::FsError;
 use dbt_common::FsResult;
 use dbt_common::cancellation::CancellationToken;
@@ -287,7 +288,13 @@ impl TaskRunner {
             self.adapter.adapter_type(),
         );
         // One adapter at a time, so a recorded run keeps its order.
-        for (adapter_type, selected_catalog_schemas) in groups {
+        for (adapter_type, mut selected_catalog_schemas) in groups {
+            match adapter_type {
+                AdapterType::MotherDuck => {
+                    crate::motherduck::include_temp_schema(&mut selected_catalog_schemas);
+                }
+                _ => {}
+            }
             let adapter = ctx.adapter_store().get(adapter_type)?;
             let mut group_context = ctx.base_context_overlay();
             ctx.adapter_globals()
