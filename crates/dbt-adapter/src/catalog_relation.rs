@@ -1256,7 +1256,7 @@ fn from_model_config_and_catalogs_default(
         (AdapterType::Bigquery, CatalogType::BiglakeMetastore) => {
             CatalogRelation::build_bigquery_biglake_with_catalogs(model, catalog, &catalog_name)
         }
-        (AdapterType::MotherDuck, CatalogType::MotherDuck) => {
+        (AdapterType::MotherDuck, CatalogType::MotherDuck | CatalogType::DuckLake) => {
             CatalogRelation::build_motherduck_with_catalogs(catalog, &catalog_name)
         }
         // Horizon/Unity are Iceberg REST under the hood; with duckdb 1.5.4's
@@ -1342,7 +1342,7 @@ fn from_model_config_and_catalogs_default(
         (AdapterType::MotherDuck, other) => Err(AdapterError::new(
             AdapterErrorKind::Configuration,
             format!(
-                "Catalog '{catalog_name}' has type '{}'; MotherDuck v2 mapping supports only 'motherduck'",
+                "Catalog '{catalog_name}' has type '{}'; MotherDuck v2 mapping supports only 'motherduck' and 'ducklake'",
                 other.as_str()
             ),
         )),
@@ -1525,17 +1525,29 @@ impl CatalogRelation {
         catalog: &CatalogSpecView<'_>,
         catalog_name: &str,
     ) -> AdapterResult<CatalogRelation> {
-        let (database, catalog_database) = crate::engine::motherduck::attach_names(catalog)?;
-
         let mut adapter_properties = BTreeMap::new();
-        adapter_properties.insert("database".to_string(), database);
-        adapter_properties.insert("attached_database".to_string(), catalog_database.clone());
+        let catalog_database = match catalog.catalog_type {
+            CatalogType::MotherDuck => {
+                let (database, alias) = crate::engine::motherduck::attach_names(catalog)?;
+                adapter_properties.insert("database".to_string(), database);
+                adapter_properties.insert("attached_database".to_string(), alias.clone());
+                alias
+            }
+            CatalogType::DuckLake => {
+                let (database, alias) = crate::engine::motherduck::ducklake_attach_names(catalog)?;
+                adapter_properties.insert("database".to_string(), database.clone());
+                adapter_properties.insert("metadata_path".to_string(), database);
+                adapter_properties.insert("attached_database".to_string(), alias.clone());
+                alias
+            }
+            other => unreachable!("unsupported MotherDuck catalog type: {other:?}"),
+        };
 
         Ok(CatalogRelation {
             adapter_type: AdapterType::MotherDuck,
             catalog_name: Some(catalog_name.to_string()),
             integration_name: None,
-            catalog_type: CatalogType::MotherDuck,
+            catalog_type: catalog.catalog_type,
             table_format: catalog.table_format,
             file_format: None,
             external_volume: None,
@@ -3839,9 +3851,98 @@ catalogs:
         assert!(
             error
                 .to_string()
-                .contains("MotherDuck v2 mapping supports only 'motherduck'"),
+                .contains("MotherDuck v2 mapping supports only 'motherduck' and 'ducklake'"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn motherduck_ducklake_attaches_the_account_database_under_the_catalog_alias() {
+        let catalogs = load_catalogs_yaml(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      duckdb:
+        metadata_path: "md:dbt_md_lake"
+        catalog_database: routed_lake
+"#,
+        );
+        let m = model(
+            AdapterType::MotherDuck,
+            json!({ "catalog_name": "hot_dog_lake" }),
+        );
+
+        let relation =
+            from_model_config_and_catalogs_default(AdapterType::MotherDuck, &m, Arc::new(catalogs))
+                .unwrap();
+
+        assert_eq!(relation.adapter_type, AdapterType::MotherDuck);
+        assert_eq!(relation.catalog_type, CatalogType::DuckLake);
+        assert_eq!(relation.catalog_database.as_deref(), Some("routed_lake"));
+        assert_eq!(
+            relation
+                .adapter_properties
+                .get("database")
+                .map(String::as_str),
+            Some("dbt_md_lake")
+        );
+        assert_eq!(
+            relation
+                .adapter_properties
+                .get("attached_database")
+                .map(String::as_str),
+            Some("routed_lake")
+        );
+    }
+
+    #[test]
+    fn motherduck_ducklake_rejects_local_file_options_and_paths() {
+        let file_catalogs = load_catalogs_yaml(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      duckdb:
+        metadata_path: "metadata.ducklake"
+"#,
+        );
+        let m = model(
+            AdapterType::MotherDuck,
+            json!({ "catalog_name": "hot_dog_lake" }),
+        );
+        let error = from_model_config_and_catalogs_default(
+            AdapterType::MotherDuck,
+            &m,
+            Arc::new(file_catalogs),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), AdapterErrorKind::Configuration);
+        assert!(error.to_string().contains("not a local DuckLake file"));
+
+        let data_path_catalogs = load_catalogs_yaml(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      duckdb:
+        metadata_path: dbt_md_lake
+        data_path: "s3://bucket/data/"
+"#,
+        );
+        let error = from_model_config_and_catalogs_default(
+            AdapterType::MotherDuck,
+            &m,
+            Arc::new(data_path_catalogs),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("data_path"));
     }
 
     #[test]

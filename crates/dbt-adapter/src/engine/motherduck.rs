@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use dbt_adapter_core::AdapterType;
+use dbt_adapter_engine::duckdb::CatalogSpecDuckDbExt;
 use dbt_adbc::Connection;
 use dbt_auth::AdapterConfig;
 use dbt_common::{AdapterError, AdapterErrorKind, AdapterResult};
@@ -22,6 +23,73 @@ pub(crate) fn attach_names(catalog: &CatalogSpecView<'_>) -> AdapterResult<(Stri
     let database = database.unwrap_or(catalog.name);
     let alias = alias.unwrap_or(database);
     Ok((database.to_string(), alias.to_string()))
+}
+
+/// `(account database, attach alias)` for a `type: ducklake` catalog on MotherDuck.
+///
+/// `metadata_path` is the MotherDuck database name (`md:` optional). Local DuckLake
+/// file options are rejected: this path attaches an existing account database.
+pub(crate) fn ducklake_attach_names(
+    catalog: &CatalogSpecView<'_>,
+) -> AdapterResult<(String, String)> {
+    let duckdb = catalog.config_block("duckdb").ok_or_else(|| {
+        config_error(format!(
+            "Catalog '{}' has no configuration for 'duckdb'",
+            catalog.name
+        ))
+    })?;
+    for key in [
+        "data_path",
+        "metadata_schema",
+        "metadata_catalog",
+        "data_inlining_row_limit",
+        "create_if_not_exists",
+        "read_only",
+        "encrypted",
+        "automatic_migration",
+        "override_data_path",
+    ] {
+        if duckdb.get(dbt_yaml::Value::from(key)).is_some() {
+            return Err(config_error(format!(
+                "Catalog '{}' is a MotherDuck DuckLake database. '{key}' applies to a local DuckLake file and is not supported; set metadata_path to the account database name",
+                catalog.name
+            )));
+        }
+    }
+
+    let metadata_path = duckdb
+        .get(dbt_yaml::Value::from("metadata_path"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .ok_or_else(|| {
+            config_error(format!(
+                "Catalog '{}' duckdb config requires 'metadata_path'",
+                catalog.name
+            ))
+        })?;
+    let database = metadata_path.strip_prefix("md:").unwrap_or(metadata_path);
+    if database.is_empty()
+        || database.contains('/')
+        || database.contains('\\')
+        || database.contains(':')
+        || database.to_ascii_lowercase().ends_with(".ducklake")
+    {
+        return Err(config_error(format!(
+            "Catalog '{}' metadata_path '{metadata_path}' must be a MotherDuck database name, not a local DuckLake file",
+            catalog.name
+        )));
+    }
+
+    let alias = catalog
+        .resolved_attach_alias()
+        .filter(|alias| !alias.is_empty())
+        .ok_or_else(|| {
+            config_error(format!(
+                "Catalog '{}' DuckLake attach alias is empty after sanitization",
+                catalog.name
+            ))
+        })?;
+    Ok((database.to_string(), alias))
 }
 
 fn settings_sql(config: &AdapterConfig) -> AdapterResult<Vec<String>> {
@@ -71,12 +139,12 @@ fn catalog_attach_sql(view: &DbtCatalogsView<'_>) -> AdapterResult<Vec<InitState
     let mut seen_aliases = HashMap::new();
     let mut statements = Vec::new();
 
-    for catalog in view
-        .catalogs
-        .iter()
-        .filter(|catalog| catalog.catalog_type == CatalogType::MotherDuck)
-    {
-        let (database, alias) = attach_names(catalog)?;
+    for catalog in &view.catalogs {
+        let (database, alias) = match catalog.catalog_type {
+            CatalogType::MotherDuck => attach_names(catalog)?,
+            CatalogType::DuckLake => ducklake_attach_names(catalog)?,
+            _ => continue,
+        };
         let collision_key = alias.to_lowercase();
         if let Some(prior) = seen_aliases.insert(collision_key, catalog.name) {
             return Err(config_error(format!(
@@ -341,6 +409,40 @@ catalogs:
                 assert!(err.message().contains("collides case-insensitively"));
                 assert!(err.message().contains("first"));
                 assert!(err.message().contains("second"));
+            },
+        );
+    }
+
+    #[test]
+    fn catalog_attach_sql_attaches_ducklake_account_databases() {
+        with_catalogs(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      duckdb:
+        metadata_path: dbt_md_lake
+  - name: analytics
+    type: motherduck
+    table_format: default
+    config:
+      motherduck:
+        database: warehouse
+"#,
+            |view| {
+                let statements = catalog_attach_sql(view).unwrap();
+                assert_eq!(
+                    statements
+                        .iter()
+                        .map(|statement| statement.sql.as_str())
+                        .collect::<Vec<_>>(),
+                    vec![
+                        r#"ATTACH IF NOT EXISTS 'md:dbt_md_lake' AS "hot_dog_lake""#,
+                        r#"ATTACH IF NOT EXISTS 'md:warehouse' AS "warehouse""#,
+                    ]
+                );
             },
         );
     }
