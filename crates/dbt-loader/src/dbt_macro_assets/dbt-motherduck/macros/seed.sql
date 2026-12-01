@@ -1,5 +1,5 @@
 {% macro motherduck__get_binding_char() %}
-  {{ return('%s') }}
+  {{ return(adapter.get_binding_char()) }}
 {% endmacro %}
 
 {# shortcut: flat 500 can exceed the endpoint's 65535-parameter limit past 131 columns, size the batch from the column count inside load_csv_rows if that shows up #}
