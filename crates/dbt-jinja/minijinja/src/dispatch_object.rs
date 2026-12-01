@@ -345,10 +345,9 @@ pub fn get_adapter_prefixes(dialect: &str) -> Vec<String> {
         "redshift" => prefixes.push("postgres".to_string()),
         "databricks" => prefixes.push("spark".to_string()),
         // `AdapterType::LakeCompute` renders as `lakecompute`; lake compute defines no
-        // macros of its own and inherits DuckDB's.
+        // macros of its own and inherits DuckDB's. MotherDuck ships dbt-motherduck
+        // and does not search dbt-duckdb.
         "lakecompute" => prefixes.push("duckdb".to_string()),
-        "motherduck" => prefixes.push("duckdb".to_string()),
-        // Add other adapter hierarchies as needed
         _ => {}
     }
 
@@ -414,8 +413,6 @@ pub fn get_internal_packages(dialect: &str) -> Vec<String> {
         "databricks" => internal_packages.push("dbt_spark".to_string()),
         // See `get_adapter_prefixes`: lake compute has no macro package of its own.
         "lakecompute" => internal_packages.push("dbt_duckdb".to_string()),
-        "motherduck" => internal_packages.push("dbt_duckdb".to_string()),
-        // Add other adapter hierarchies as needed
         _ => {}
     }
     internal_packages.push("dbt".to_string());
@@ -525,6 +522,17 @@ fn macro_namespace_template_candidates(
     }
 
     candidates
+}
+
+#[cfg(test)]
+mod adapter_inheritance_tests {
+    use super::*;
+
+    #[test]
+    fn motherduck_does_not_search_duckdb() {
+        assert_eq!(get_adapter_prefixes("motherduck"), ["motherduck", "default"]);
+        assert_eq!(get_internal_packages("motherduck"), ["dbt_motherduck", "dbt"]);
+    }
 }
 
 #[cfg(test)]

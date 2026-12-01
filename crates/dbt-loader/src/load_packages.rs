@@ -321,7 +321,6 @@ pub fn internal_package_names(adapter_type: AdapterType) -> Vec<String> {
         AdapterType::Redshift => packages.push("dbt-postgres".to_string()),
         AdapterType::Databricks => packages.push("dbt-spark".to_string()),
         AdapterType::LakeCompute => packages.push("dbt-duckdb".to_string()),
-        AdapterType::MotherDuck => packages.push("dbt-duckdb".to_string()),
         _ => {}
     }
     packages
@@ -572,6 +571,14 @@ fn fill_default(paths: &mut Option<Vec<String>>, defaults: &[&str]) {
 #[cfg(test)]
 mod internal_package_union_tests {
     use super::*;
+
+    #[test]
+    fn motherduck_loads_only_its_own_package() {
+        assert_eq!(
+            internal_package_names(AdapterType::MotherDuck),
+            ["dbt-adapters", "dbt-motherduck"]
+        );
+    }
 
     /// The union is over each adapter's *transitive closure*, so lake compute
     /// drags in `dbt-duckdb` via the inheritance table just as it does on its own.
