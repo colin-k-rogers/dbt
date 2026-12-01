@@ -42,7 +42,7 @@
     {% else %}
       {{ run_hooks(pre_hooks, inside_transaction=True) }}
     {% endif %}
-    {% set python_relation = intermediate_relation if full_refresh_mode else target_relation %}
+    {% set python_relation = intermediate_relation if (existing_relation and full_refresh_mode) else target_relation %}
     {% call statement('main', language='python') %}
       {{ create_table_as(false, python_relation, compiled_code, 'python') }}
     {% endcall %}
