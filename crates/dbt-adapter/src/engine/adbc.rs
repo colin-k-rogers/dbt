@@ -1213,7 +1213,7 @@ mod motherduck_live_tests {
         mapping.insert(
             "settings".into(),
             Value::Mapping(
-                Mapping::from_iter([("enable_progress_bar".into(), false.into())]),
+                Mapping::from_iter([("default_null_order".into(), "nulls_last".into())]),
                 Default::default(),
             ),
         );
@@ -1252,10 +1252,10 @@ mod motherduck_live_tests {
             None,
             connection.as_mut(),
             &ctx,
-            "SELECT current_setting('enable_progress_bar')::VARCHAR",
+            "SELECT current_setting('default_null_order')::VARCHAR",
             token.clone(),
         )?;
-        assert_eq!(setting.column(0).as_string::<i32>().value(0), "false");
+        assert_eq!(setting.column(0).as_string_view().value(0), "NULLS_LAST");
 
         let name = format!("__dbt_engine_motherduck_{}", std::process::id());
         let table = format!("main.{name}");
