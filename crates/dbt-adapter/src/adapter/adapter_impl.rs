@@ -7694,20 +7694,20 @@ mod tests {
     }
 
     #[test]
-    fn test_motherduck_endpoint_features_preserve_embedded_duckdb_behavior() {
+    fn test_motherduck_features_preserve_embedded_duckdb_behavior() {
         let env = Environment::new();
         let state = State::new_for_env(&env);
         let token = CancellationToken::never_cancels();
 
-        let endpoint = AdapterImpl::new(engine(MotherDuck), None);
+        let motherduck = AdapterImpl::new(engine(MotherDuck), None);
         assert_eq!(
-            endpoint
+            motherduck
                 .has_feature(&state, "motherduck", token.clone())
                 .unwrap(),
             Some(true)
         );
         assert_eq!(
-            endpoint
+            motherduck
                 .has_feature(&state, "transactions", token.clone())
                 .unwrap(),
             Some(true)

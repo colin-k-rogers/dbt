@@ -10,14 +10,14 @@
 mod tests {
     use adbc_core::{
         error::{Error, Result},
-        options::{AdbcVersion, OptionConnection, OptionStatement, OptionValue},
+        options::{AdbcVersion, OptionConnection},
     };
     use arrow_array::Array as _;
     use arrow_array::{cast::AsArray, types::*};
     use dbt_adbc::{
         Backend, Connection, Database, Driver, Statement, athena, bigquery, connection,
         database::{self, LogLevel},
-        driver, postgres, salesforce, snowflake,
+        driver, salesforce, snowflake,
     };
     use std::collections::HashSet;
     use std::env;
@@ -355,16 +355,12 @@ mod tests {
         sql: &str,
     ) -> Result<Box<dyn Statement>> {
         let mut statement = connection.new_statement()?;
-        statement.set_option(
-            OptionStatement::Other(postgres::USE_COPY.to_string()),
-            OptionValue::String("false".to_string()),
-        )?;
         statement.set_sql_query(sql)?;
         Ok(statement)
     }
 
     #[test]
-    fn motherduck_endpoint_driver_qualification() -> Result<()> {
+    fn motherduck_driver_qualification() -> Result<()> {
         if env::var_os("ADBC_MOTHERDUCK_URI").is_none() {
             eprintln!("skipping: ADBC_MOTHERDUCK_URI is not set");
             return Ok(());

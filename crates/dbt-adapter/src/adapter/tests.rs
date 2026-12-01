@@ -908,7 +908,6 @@ mod execute_inner_txn {
     struct Session {
         executed: Vec<String>,
         execute_update_calls: usize,
-        options: Vec<(String, OptionValue)>,
         discarded: bool,
         script: VecDeque<Step>,
     }
@@ -969,10 +968,7 @@ mod execute_inner_txn {
             Ok(())
         }
 
-        fn set_option(&mut self, key: OptionStatement, value: OptionValue) -> Result<()> {
-            if let OptionStatement::Other(key) = key {
-                self.session.lock().unwrap().options.push((key, value));
-            }
+        fn set_option(&mut self, _key: OptionStatement, _value: OptionValue) -> Result<()> {
             Ok(())
         }
 
@@ -1162,7 +1158,7 @@ mod execute_inner_txn {
     }
 
     #[test]
-    fn motherduck_sequences_statements_and_disables_copy() {
+    fn motherduck_sequences_statements_in_single_call() {
         let (result, session) = run_for(
             AdapterType::MotherDuck,
             "create temp table items(id integer); insert into items values (1), (2);",
@@ -1174,10 +1170,6 @@ mod execute_inner_txn {
             session.executed,
             ["create temp table items(id integer); insert into items values (1), (2);"]
         );
-        assert!(session.options.iter().any(|(key, value)| {
-            key == dbt_adbc::postgres::USE_COPY
-                && matches!(value, OptionValue::String(value) if value == "false")
-        }));
     }
 
     #[test]

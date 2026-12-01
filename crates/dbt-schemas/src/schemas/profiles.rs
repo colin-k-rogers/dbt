@@ -1811,7 +1811,7 @@ pub struct MotherDuckDbConfig {
     pub sslrootcert: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect_timeout: Option<StringOrInteger>,
-    /// MotherDuck session settings applied to every endpoint connection.
+    /// MotherDuck session settings applied to every connection.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[merge(strategy = merge_strategies_extend::overwrite_always)]
     pub settings: Option<HashMap<String, YmlValue>>,

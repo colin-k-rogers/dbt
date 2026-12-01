@@ -281,10 +281,6 @@ pub(crate) fn adbc_execute_with_options(
     let adapter_type = engine.adapter_type();
     let mut options = options;
     match (state, adapter_type) {
-        (_, AdapterType::MotherDuck) => options.push((
-            dbt_adbc::postgres::USE_COPY.to_string(),
-            OptionValue::String("false".to_string()),
-        )),
         (_, AdapterType::Databricks) => QueryTags::from_state(state)?
             .unwrap_or_default()
             .for_each_stmt_option(|name, value| {
