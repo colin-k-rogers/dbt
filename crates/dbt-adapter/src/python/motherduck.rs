@@ -15,6 +15,7 @@ use arrow::util::display::{ArrayFormatter, FormatOptions};
 use arrow_array::RecordBatch;
 use dbt_adbc::QueryCtx;
 use dbt_adapter_core::AdapterType;
+use dbt_adapter_sql::literal::quote_string_literal;
 use dbt_common::cancellation::CancellationToken;
 use dbt_common::{AdapterError, AdapterErrorKind, AdapterResult};
 use dbt_yaml::Span;
@@ -283,7 +284,12 @@ impl FlightSpec {
         self.version_fields()
             .into_iter()
             .map(|(column, expected)| match expected {
-                Expected::Text(text) => format!("{column} := '{}'", escape_sql(&text)),
+                Expected::Text(text) => {
+                    format!(
+                        "{column} := {}",
+                        quote_string_literal(&text, AdapterType::MotherDuck)
+                    )
+                }
                 Expected::Int(number) => format!("{column} := {number}"),
             })
             .collect::<Vec<_>>()
@@ -326,8 +332,8 @@ fn upsert_flight(
         return Ok(flight_id);
     }
     query(&format!(
-        "SELECT flight_id FROM MD_UPDATE_FLIGHT(flight_id := '{}', {})",
-        escape_sql(&flight_id),
+        "SELECT flight_id FROM MD_UPDATE_FLIGHT(flight_id := {}, {})",
+        quote_string_literal(&flight_id, AdapterType::MotherDuck),
         spec.sql_args()
     ))?;
     tracing::debug!("Updated MotherDuck Flight {name} ({flight_id})");
@@ -342,8 +348,8 @@ fn create_flight(
     attempt: u8,
 ) -> AdapterResult<String> {
     let sql = format!(
-        "SELECT flight_id FROM MD_CREATE_FLIGHT(name := '{}', {})",
-        escape_sql(name),
+        "SELECT flight_id FROM MD_CREATE_FLIGHT(name := {}, {})",
+        quote_string_literal(name, AdapterType::MotherDuck),
         spec.sql_args()
     );
     match query(&sql) {
@@ -415,9 +421,9 @@ fn is_current(
     flight_id: &str,
     spec: &FlightSpec,
 ) -> AdapterResult<bool> {
+    let quoted_flight_id = quote_string_literal(flight_id, AdapterType::MotherDuck);
     let current = query(&format!(
-        "SELECT current_version FROM MD_GET_FLIGHT(flight_id := '{}')",
-        escape_sql(flight_id)
+        "SELECT current_version FROM MD_GET_FLIGHT(flight_id := {quoted_flight_id})"
     ))?;
     let Some(version) = cell(&current, 0, 0).and_then(|value| value.parse::<i64>().ok()) else {
         return Ok(false);
@@ -429,8 +435,7 @@ fn is_current(
         .collect::<Vec<_>>()
         .join(", ");
     let row = query(&format!(
-        "SELECT {columns} FROM MD_GET_FLIGHT_VERSION(flight_id := '{}', version_number := {version})",
-        escape_sql(flight_id)
+        "SELECT {columns} FROM MD_GET_FLIGHT_VERSION(flight_id := {quoted_flight_id}, version_number := {version})"
     ))?;
     let Some(actual) = row.first() else {
         return Ok(false);
@@ -449,8 +454,8 @@ fn start_run(
     flight_id: &str,
 ) -> AdapterResult<i64> {
     let rows = query(&format!(
-        "SELECT run_number FROM MD_RUN_FLIGHT(flight_id := '{}')",
-        escape_sql(flight_id)
+        "SELECT run_number FROM MD_RUN_FLIGHT(flight_id := {})",
+        quote_string_literal(flight_id, AdapterType::MotherDuck)
     ))?;
     cell(&rows, 0, 0)
         .and_then(|value| value.parse().ok())
@@ -499,8 +504,8 @@ fn run_status(
     run_number: i64,
 ) -> AdapterResult<(String, String)> {
     let rows = query(&format!(
-        "SELECT status, exit_code FROM MD_GET_FLIGHT_RUN(flight_id := '{}', run_number := {run_number})",
-        escape_sql(flight_id)
+        "SELECT status, exit_code FROM MD_GET_FLIGHT_RUN(flight_id := {}, run_number := {run_number})",
+        quote_string_literal(flight_id, AdapterType::MotherDuck)
     ))?;
     let status = cell(&rows, 0, 0).unwrap_or_else(|| "UNKNOWN".into());
     let exit_code = cell(&rows, 0, 1).unwrap_or_else(|| "null".into());
@@ -514,8 +519,8 @@ fn cancel_run(
     run_number: i64,
 ) -> bool {
     if query(&format!(
-        "SELECT * FROM MD_CANCEL_FLIGHT_RUN(flight_id := '{}', run_number := {run_number})",
-        escape_sql(flight_id)
+        "SELECT * FROM MD_CANCEL_FLIGHT_RUN(flight_id := {}, run_number := {run_number})",
+        quote_string_literal(flight_id, AdapterType::MotherDuck)
     ))
     .is_err()
     {
@@ -560,8 +565,8 @@ fn log_tail(
     limit: i64,
 ) -> String {
     match query(&format!(
-        "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := '{}', run_number := {run_number}, \"limit\" := {limit}, \"order\" := 'desc') ORDER BY line_number",
-        escape_sql(flight_id)
+        "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := {}, run_number := {run_number}, \"limit\" := {limit}, \"order\" := 'desc') ORDER BY line_number",
+        quote_string_literal(flight_id, AdapterType::MotherDuck)
     )) {
         Ok(rows) => rows
             .iter()
@@ -670,10 +675,6 @@ fn values_match(actual: &Option<String>, expected: &Expected) -> bool {
             actual.as_deref().and_then(|text| text.parse::<i64>().ok()) == Some(*number)
         }
     }
-}
-
-fn escape_sql(value: &str) -> String {
-    dbt_adapter_sql::literal::escape_string_literal(value, AdapterType::MotherDuck)
 }
 
 fn python_list(items: &[String]) -> String {
