@@ -2,11 +2,24 @@ use dbt_adapter_core::AdapterType;
 use dbt_adbc::Connection;
 use dbt_auth::AdapterConfig;
 use dbt_common::{AdapterError, AdapterErrorKind, AdapterResult};
+use dbt_schemas::schemas::dbt_catalogs::CatalogSpecView;
 
 use crate::errors::adbc_error_to_adapter_error;
 
 fn config_error(message: impl Into<String>) -> AdapterError {
     AdapterError::new(AdapterErrorKind::Configuration, message)
+}
+
+pub(crate) fn attach_names(catalog: &CatalogSpecView<'_>) -> AdapterResult<(String, String)> {
+    let (database, alias) = catalog.motherduck_configured_names().ok_or_else(|| {
+        config_error(format!(
+            "Catalog '{}' has no configuration for 'motherduck'",
+            catalog.name
+        ))
+    })?;
+    let database = database.unwrap_or(catalog.name);
+    let alias = alias.unwrap_or(database);
+    Ok((database.to_string(), alias.to_string()))
 }
 
 fn init_sql(config: &AdapterConfig) -> AdapterResult<Vec<String>> {
