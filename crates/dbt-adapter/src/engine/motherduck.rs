@@ -92,7 +92,7 @@ pub(crate) fn ducklake_attach_names(
     Ok((database.to_string(), alias))
 }
 
-fn settings_sql(config: &AdapterConfig) -> AdapterResult<Vec<String>> {
+pub(crate) fn settings_sql(config: &AdapterConfig) -> AdapterResult<Vec<String>> {
     let Some(value) = config.get("settings") else {
         return Ok(Vec::new());
     };
