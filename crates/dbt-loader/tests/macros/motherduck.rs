@@ -307,3 +307,63 @@ fn drop_incremental_staging_names_the_microbatch_batch() {
     assert_eq!(batch_ids, ["20250101"]);
     assert_eq!(dropped.len(), 1, "{dropped:?}");
 }
+
+#[test]
+fn relation_swap_and_snapshot_merge_wrap_dml_in_explicit_transaction() {
+    let harness = harness();
+    harness.mock().on("quote_as_configured", |args| {
+        let ident = args.first().and_then(Value::as_str).unwrap_or_default();
+        Ok(Value::from(format!("\"{ident}\"")))
+    });
+    let existing = harness.relation("TEST_DB", "main", "orders", Some(RelationType::Table));
+    let intermediate = harness.relation(
+        "TEST_DB",
+        "main",
+        "orders__dbt_tmp",
+        Some(RelationType::Table),
+    );
+    let backup = harness.relation(
+        "TEST_DB",
+        "main",
+        "orders__dbt_backup",
+        Some(RelationType::Table),
+    );
+    let mut ctx = harness
+        .materialization_context("orders", "")
+        .relation_type(RelationType::Table)
+        .build();
+    ctx.insert(
+        "existing".to_string(),
+        RelationObject::new(existing.clone()).into_value(),
+    );
+    ctx.insert(
+        "intermediate".to_string(),
+        RelationObject::new(intermediate.clone()).into_value(),
+    );
+    ctx.insert(
+        "backup".to_string(),
+        RelationObject::new(backup).into_value(),
+    );
+    let swap = harness
+        .render(
+            "{{ motherduck_dml_explicit_transaction(motherduck__relation_swap_sql(existing, intermediate, this, backup)) }}",
+            ctx.clone(),
+        )
+        .expect("relation swap transaction should render")
+        .to_lowercase();
+    assert!(swap.contains("begin;"), "{swap}");
+    assert!(swap.contains("rename to"), "{swap}");
+    assert!(swap.contains("commit;"), "{swap}");
+
+    let merge = harness
+        .render(
+            "{{ motherduck__snapshot_merge_sql(existing, intermediate, ['\"id\"']) }}",
+            ctx,
+        )
+        .expect("snapshot merge transaction should render")
+        .to_lowercase();
+    assert!(merge.contains("begin;"), "{merge}");
+    assert!(merge.contains("update "), "{merge}");
+    assert!(merge.contains("insert into "), "{merge}");
+    assert!(merge.contains("commit;"), "{merge}");
+}
