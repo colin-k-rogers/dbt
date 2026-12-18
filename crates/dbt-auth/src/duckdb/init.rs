@@ -463,6 +463,11 @@ impl<'a> Settings<'a> {
         self.statements().map(|(_, sql)| sql).collect()
     }
 
+    /// Returns the rendered `SET` statements for these profile settings.
+    pub fn sql_statements(&self) -> Vec<String> {
+        self.render()
+    }
+
     fn statements(&self) -> impl Iterator<Item = (&str, String)> {
         debug_assert_eq!(self.keys.len(), self.values.len());
         self.keys
