@@ -65,6 +65,12 @@ mod tests {
                 builder.with_parse_uri(uri)?;
                 Ok(builder)
             }
+            Backend::MotherDuck => {
+                let uri = env::var("ADBC_MOTHERDUCK_URI").unwrap_or_default();
+                let mut builder = database::Builder::new(backend);
+                builder.with_parse_uri(uri)?;
+                Ok(builder)
+            }
             Backend::Databricks => {
                 const HOST: &str = "adbc.databricks.host";
                 const CATALOG: &str = "adbc.databricks.catalog";
@@ -166,9 +172,6 @@ mod tests {
                 Ok(builder)
             }
             Backend::Trino => unimplemented!("trino backend database builder in tests"),
-            Backend::MotherDuck => {
-                unimplemented!("MotherDuck backend database builder in tests")
-            }
             Backend::Generic { .. } => unimplemented!("generic backend database builder in tests"),
         }?;
         if backend == Backend::Snowflake {
@@ -331,6 +334,109 @@ mod tests {
     #[test]
     fn statement_execute_postgres() -> Result<()> {
         execute_statement(Backend::Postgres)
+    }
+
+    fn motherduck_connection() -> Result<Box<dyn Connection>> {
+        let uri = env::var("ADBC_MOTHERDUCK_URI").expect("ADBC_MOTHERDUCK_URI is set");
+        let load_strategy = env::var("ADBC_MOTHERDUCK_DRIVER_PATH")
+            .map(|path| driver::LoadStrategy::System(Some(path)))
+            .unwrap_or(driver::LoadStrategy::System(None));
+        let mut driver = driver::Builder::new(Backend::MotherDuck, load_strategy)
+            .with_adbc_version(ADBC_VERSION)
+            .try_load()?;
+        let mut builder = database::Builder::new(Backend::MotherDuck);
+        builder.with_parse_uri(uri)?;
+        let mut database = builder.build(&mut driver)?;
+        connection::Builder::default().build(&mut database)
+    }
+
+    fn motherduck_statement(
+        connection: &mut dyn Connection,
+        sql: &str,
+    ) -> Result<Box<dyn Statement>> {
+        let mut statement = connection.new_statement()?;
+        statement.set_sql_query(sql)?;
+        Ok(statement)
+    }
+
+    #[test]
+    fn motherduck_driver_qualification() -> Result<()> {
+        if env::var_os("ADBC_MOTHERDUCK_URI").is_none() {
+            eprintln!("skipping: ADBC_MOTHERDUCK_URI is not set");
+            return Ok(());
+        }
+        let mut connection = motherduck_connection()?;
+
+        let mut statement = motherduck_statement(
+            connection.as_mut(),
+            "SELECT 42::INTEGER AS answer, [1, 2, 3]::INTEGER[] AS values",
+        )?;
+        let batch = statement
+            .execute()?
+            .next()
+            .expect("a record batch")
+            .map_err(Error::from)?;
+        assert_eq!(batch.column(0).as_primitive::<Int32Type>().value(0), 42);
+        assert_eq!(batch.column(1).as_list::<i32>().value_length(0), 3);
+        drop(statement);
+
+        let name = format!("__dbt_adbc_motherduck_{}", std::process::id());
+        let table = format!("main.{name}");
+        let qualification = (|| -> Result<()> {
+            let mut statement = motherduck_statement(
+                connection.as_mut(),
+                &format!("CREATE TABLE {table} (id INTEGER)"),
+            )?;
+            statement.execute_update()?;
+            drop(statement);
+
+            connection.set_option(OptionConnection::AutoCommit, "false".into())?;
+            let mut statement = motherduck_statement(
+                connection.as_mut(),
+                &format!("INSERT INTO {table} VALUES (1), (2)"),
+            )?;
+            assert_eq!(statement.execute_update()?, Some(2));
+            drop(statement);
+            connection.rollback()?;
+
+            let mut statement = motherduck_statement(
+                connection.as_mut(),
+                &format!("SELECT count(*) AS count FROM {table}"),
+            )?;
+            let batch = statement
+                .execute()?
+                .next()
+                .expect("a record batch")
+                .map_err(Error::from)?;
+            assert_eq!(batch.column(0).as_primitive::<Int64Type>().value(0), 0);
+            Ok(())
+        })();
+
+        let mut cleanup = motherduck_statement(
+            connection.as_mut(),
+            &format!("DROP TABLE IF EXISTS {table}"),
+        )?;
+        let cleanup_result = cleanup.execute_update();
+        drop(cleanup);
+        connection.commit()?;
+
+        let mut verify = motherduck_statement(
+            connection.as_mut(),
+            &format!(
+                "SELECT count(*)::BIGINT FROM information_schema.tables \
+                 WHERE table_schema = 'main' AND table_name = '{name}'"
+            ),
+        )?;
+        let absent = verify
+            .execute()?
+            .next()
+            .expect("a record batch")
+            .map_err(Error::from)?;
+        assert_eq!(absent.column(0).as_primitive::<Int64Type>().value(0), 0);
+
+        qualification?;
+        cleanup_result?;
+        Ok(())
     }
 
     #[test_with::env(DATABRICKS_TOKEN)]
