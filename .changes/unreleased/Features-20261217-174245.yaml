@@ -1,0 +1,7 @@
+kind: Features
+body: Support MotherDuck DuckLake catalogs in catalogs.yml, attach DuckLake account databases, and recognize DuckLake table format for MotherDuck relations
+time: 2026-12-17T17:42:45.814587-08:00
+custom:
+    author: colin-k-rogers
+    issue: "16817"
+    project: dbt-core
