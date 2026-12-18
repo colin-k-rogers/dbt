@@ -100,6 +100,7 @@ impl<'a> LoadedCatalogs<'a> {
 
 const CATALOG_DATABASE_PLATFORMS: &[AdapterType] = &[
     AdapterType::DuckDB,
+    AdapterType::MotherDuck,
     AdapterType::Snowflake,
     AdapterType::Databricks,
     AdapterType::Bigquery,

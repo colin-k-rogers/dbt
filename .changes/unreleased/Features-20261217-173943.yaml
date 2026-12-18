@@ -1,0 +1,7 @@
+kind: Features
+body: Attach configured MotherDuck catalogs on each connection, include attachments in session fingerprints, and register MotherDuck in catalog platform entries
+time: 2026-12-17T17:39:43.340108-08:00
+custom:
+    author: colin-k-rogers
+    issue: "16817"
+    project: dbt-core
