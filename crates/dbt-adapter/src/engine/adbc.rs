@@ -352,6 +352,7 @@ impl AdbcEngine {
         let load_strategy = match (use_cloud_credentials, self.adapter_type) {
             (true, _) => LoadStrategy::Bridge,
             (false, AdapterType::DuckDB) => LoadStrategy::SystemThenCdnCache,
+            (false, AdapterType::MotherDuck) => LoadStrategy::System(None),
             (false, _) => LoadStrategy::CdnCache,
         };
 
@@ -1787,5 +1788,187 @@ mod cloud_credential_tests {
             opt_string(&opts, "dbt_cloud.project_id"),
             Some("proj-999".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod motherduck_live_tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use adbc_core::options::OptionConnection;
+    use arrow::array::AsArray;
+    use arrow::datatypes::Int64Type;
+    use dbt_adapter_core::AdapterType;
+    use dbt_adapter_engine::Options;
+    use dbt_adbc::{Backend, QueryCtx};
+    use dbt_auth::AdapterConfig;
+    use dbt_common::AdapterResult;
+    use dbt_common::cancellation::CancellationToken;
+    use dbt_schemas::schemas::relations::DEFAULT_RESOLVED_QUOTING;
+    use dbt_yaml::{Mapping, Value};
+
+    use super::AdbcEngine;
+    use crate::cache::RelationCache;
+    use crate::engine::AdapterEngine;
+    use crate::engine::query_comment::QueryCommentConfig;
+    use crate::errors::adbc_error_to_adapter_error;
+    use crate::sql_types::DefaultTypeOps;
+    use crate::stmt_splitter::DefaultStmtSplitter;
+
+    fn region_from_host(host: &str) -> Option<String> {
+        Some(
+            host.trim_end_matches('.')
+                .strip_prefix("pg.")?
+                .strip_suffix(".motherduck.com")?
+                .to_ascii_lowercase(),
+        )
+    }
+
+    fn live_config() -> Option<AdapterConfig> {
+        let required = [
+            ("token", "MOTHERDUCK_TOKEN"),
+            ("database", "DBT_MOTHERDUCK_DATABASE"),
+        ];
+        let mut mapping = Mapping::new();
+        for (field, var) in required {
+            let Ok(value) = std::env::var(var) else {
+                eprintln!("skipping: {var} is not set");
+                return None;
+            };
+            mapping.insert(field.into(), value.into());
+        }
+        let host = std::env::var("DBT_MOTHERDUCK_HOST")
+            .ok()
+            .filter(|h| !h.is_empty());
+        let region = std::env::var("DBT_MOTHERDUCK_REGION")
+            .ok()
+            .filter(|r| !r.is_empty())
+            .or_else(|| host.as_deref().and_then(region_from_host));
+        let Some(region) = region else {
+            eprintln!("skipping: DBT_MOTHERDUCK_REGION or DBT_MOTHERDUCK_HOST is not set");
+            return None;
+        };
+        mapping.insert("region".into(), region.into());
+        if let Some(host) = host {
+            mapping.insert("host".into(), host.into());
+        }
+        mapping.insert("schema".into(), "main".into());
+        mapping.insert(
+            "settings".into(),
+            Value::Mapping(
+                Mapping::from_iter([("default_null_order".into(), "nulls_last".into())]),
+                Default::default(),
+            ),
+        );
+        Some(AdapterConfig::new(mapping))
+    }
+
+    fn live_engine(config: AdapterConfig) -> AdbcEngine {
+        let adapter_type = AdapterType::MotherDuck;
+        AdbcEngine::new(
+            adapter_type,
+            dbt_auth::auth_for_backend(Backend::MotherDuck).into(),
+            config,
+            DEFAULT_RESOLVED_QUOTING,
+            QueryCommentConfig::from_query_comment(None, adapter_type, false, None),
+            Arc::new(DefaultTypeOps::new(adapter_type)),
+            Arc::new(DefaultStmtSplitter),
+            Arc::new(RelationCache::default()),
+            BTreeMap::new(),
+            None,
+            None,
+        )
+    }
+
+    #[dbt_runtime::worker_test]
+    fn production_auth_and_engine_execute_against_motherduck() -> AdapterResult<()> {
+        let Some(config) = live_config() else {
+            return Ok(());
+        };
+        let engine = live_engine(config);
+        let mut connection =
+            engine.new_connection(None, Some("motherduck-live-test".to_string()))?;
+        let token = CancellationToken::never_cancels();
+        let ctx = QueryCtx::new("motherduck live qualification");
+
+        let setting = engine.execute(
+            None,
+            connection.as_mut(),
+            &ctx,
+            "SELECT current_setting('default_null_order')::VARCHAR",
+            token.clone(),
+        )?;
+        assert_eq!(setting.column(0).as_string_view().value(0), "NULLS_LAST");
+
+        let name = format!("__dbt_engine_motherduck_{}", std::process::id());
+        let table = format!("main.{name}");
+        let qualification = (|| -> AdapterResult<()> {
+            engine.execute_with_options(
+                None,
+                &ctx,
+                connection.as_mut(),
+                &format!("CREATE TABLE {table} (id INTEGER)"),
+                Options::new(),
+                false,
+                token.clone(),
+            )?;
+
+            connection
+                .set_option(OptionConnection::AutoCommit, "false".into())
+                .map_err(adbc_error_to_adapter_error)?;
+            let inserted = engine.execute_with_options(
+                None,
+                &ctx,
+                connection.as_mut(),
+                &format!("INSERT INTO {table} VALUES (1), (2)"),
+                Options::new(),
+                false,
+                token.clone(),
+            )?;
+            assert_eq!(
+                inserted
+                    .schema()
+                    .metadata()
+                    .get(crate::record_batch::ROWS_AFFECTED_META)
+                    .map(String::as_str),
+                Some("2")
+            );
+            connection.rollback().map_err(adbc_error_to_adapter_error)?;
+
+            let count = engine.execute(
+                None,
+                connection.as_mut(),
+                &ctx,
+                &format!("SELECT count(*)::BIGINT FROM {table}"),
+                token.clone(),
+            )?;
+            assert_eq!(count.column(0).as_primitive::<Int64Type>().value(0), 0);
+            Ok(())
+        })();
+
+        engine.execute_with_options(
+            None,
+            &ctx,
+            connection.as_mut(),
+            &format!("DROP TABLE IF EXISTS {table}"),
+            Options::new(),
+            false,
+            token.clone(),
+        )?;
+        connection.commit().map_err(adbc_error_to_adapter_error)?;
+        let absent = engine.execute(
+            None,
+            connection.as_mut(),
+            &ctx,
+            &format!(
+                "SELECT count(*)::BIGINT FROM information_schema.tables \
+                 WHERE table_schema = 'main' AND table_name = '{name}'"
+            ),
+            token,
+        )?;
+        assert_eq!(absent.column(0).as_primitive::<Int64Type>().value(0), 0);
+
+        qualification
     }
 }
