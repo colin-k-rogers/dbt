@@ -1,0 +1,7 @@
+kind: Fixes
+body: Wrap MotherDuck table swaps, incremental DML, snapshot merges, and seed reloads in explicit BEGIN/COMMIT transactions
+time: 2026-12-17T17:36:12.17127-08:00
+custom:
+    author: colin-k-rogers
+    issue: "16817"
+    project: dbt-core
