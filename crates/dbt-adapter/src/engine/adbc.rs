@@ -871,6 +871,7 @@ impl AdapterEngine for AdbcEngine {
                 }
             }
             AdapterType::MotherDuck => {
+                super::motherduck::apply_catalog_attachments(conn.as_mut())?;
                 dbt_auth::DuckDbSettings::from_config(config)
                     .and_then(|settings| settings.apply(conn.as_mut()))
                     .map_err(crate::errors::auth_error_to_adapter_error)?;
@@ -1016,8 +1017,12 @@ fn session_fingerprint(
         AdapterType::MotherDuck => {
             let settings = dbt_auth::DuckDbSettings::from_config(config)
                 .map_err(crate::errors::auth_error_to_adapter_error)?;
+            let attachments = super::motherduck::catalog_attach_statements()?;
             let mut hasher = std::hash::DefaultHasher::new();
             std::hash::Hash::hash(&database_fp, &mut hasher);
+            for stmt in &attachments {
+                std::hash::Hash::hash(&stmt.sql, &mut hasher);
+            }
             std::hash::Hash::hash(&settings, &mut hasher);
             Ok(std::hash::Hasher::finish(&hasher))
         }
@@ -1794,6 +1799,7 @@ mod cloud_credential_tests {
 #[cfg(test)]
 mod motherduck_live_tests {
     use std::collections::BTreeMap;
+    use std::path::Path;
     use std::sync::Arc;
 
     use adbc_core::options::OptionConnection;
@@ -1881,11 +1887,36 @@ mod motherduck_live_tests {
         )
     }
 
+    const ATTACH_TEST_ALIAS: &str = "__dbt_catalog_attach_test";
+
+    fn load_live_attach_catalog() -> Option<()> {
+        let database = std::env::var("DBT_MOTHERDUCK_ATTACH_DATABASE").ok()?;
+        let database =
+            serde_json::to_string(&database).expect("database name is JSON serializable");
+        let yaml = dbt_yaml::from_str(&format!(
+            r#"
+catalogs:
+  - name: live_attach
+    type: motherduck
+    table_format: default
+    config:
+      motherduck:
+        attach_database: {database}
+        catalog_database: {ATTACH_TEST_ALIAS}
+"#
+        ))
+        .expect("valid live-test catalogs.yml");
+        crate::load_catalogs::load_catalogs(yaml, Path::new("catalogs.yml"), None)
+            .expect("valid live-test MotherDuck catalog");
+        Some(())
+    }
+
     #[dbt_runtime::worker_test]
     fn production_auth_and_engine_execute_against_motherduck() -> AdapterResult<()> {
         let Some(config) = live_config() else {
             return Ok(());
         };
+        let test_catalog_attach = load_live_attach_catalog().is_some();
         let engine = live_engine(config);
         let mut connection =
             engine.new_connection(None, Some("motherduck-live-test".to_string()))?;
@@ -1900,6 +1931,22 @@ mod motherduck_live_tests {
             token.clone(),
         )?;
         assert_eq!(setting.column(0).as_string_view().value(0), "NULLS_LAST");
+
+        if test_catalog_attach {
+            let attached = engine.execute(
+                None,
+                connection.as_mut(),
+                &ctx,
+                &format!(
+                    "SELECT database_name FROM duckdb_databases() WHERE database_name = '{ATTACH_TEST_ALIAS}'"
+                ),
+                token.clone(),
+            )?;
+            assert_eq!(
+                attached.column(0).as_string_view().value(0),
+                ATTACH_TEST_ALIAS
+            );
+        }
 
         let name = format!("__dbt_engine_motherduck_{}", std::process::id());
         let table = format!("main.{name}");
