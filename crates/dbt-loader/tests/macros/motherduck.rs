@@ -78,14 +78,20 @@ fn dispatch_uses_motherduck_macros_without_duckdb() {
 }
 
 #[test]
-fn create_table_as_rejects_python_models() {
-    let err = harness()
+fn create_table_as_emits_the_python_materializer() {
+    let harness = harness();
+    let ctx = harness
+        .materialization_context("orders", "pass")
+        .relation_type(RelationType::Table)
+        .build();
+    let rendered = harness
         .render(
-            "{{ motherduck__create_table_as(false, none, 'pass', 'python') }}",
-            BTreeMap::<String, Value>::new(),
+            "{{ motherduck__create_table_as(false, this, compiled_code, 'python') }}",
+            ctx,
         )
-        .expect_err("Python models must be rejected");
-    assert!(err.to_string().contains("Python models are not supported"));
+        .expect("Python create_table_as should render");
+    assert!(rendered.contains("def materialize"), "{rendered}");
+    assert!(rendered.contains("pass"), "{rendered}");
 }
 
 #[test]
@@ -366,4 +372,95 @@ fn relation_swap_and_snapshot_merge_wrap_dml_in_explicit_transaction() {
     assert!(merge.contains("update "), "{merge}");
     assert!(merge.contains("insert into "), "{merge}");
     assert!(merge.contains("commit;"), "{merge}");
+}
+
+#[test]
+fn python_incremental_full_refresh_without_existing_relation_writes_target_directly() {
+    use std::sync::{Arc, Mutex};
+
+    let harness = harness();
+    harness.mock().on("get_relation", |_| Ok(Value::NONE));
+    harness.mock().on("commit", |_| Ok(Value::UNDEFINED));
+    harness
+        .mock()
+        .on("standardize_grants_dict", |_| {
+            Ok(Value::from_serialize(BTreeMap::<String, Value>::new()))
+        });
+    harness.mock().on("get_incremental_staging_path", |_| {
+        Ok(Value::from_serialize(BTreeMap::from([
+            ("database", Value::from("TEST_DB")),
+            ("schema", Value::from("TEST_SCHEMA")),
+            ("identifier", Value::from("orders__dbt_tmp")),
+        ])))
+    });
+    harness
+        .mock()
+        .on("get_incremental_strategy_macro", |_| Ok(Value::UNDEFINED));
+
+    let submitted = Arc::new(Mutex::new(Vec::<String>::new()));
+    let submitted_capture = Arc::clone(&submitted);
+    let submit_python_job = Value::from_function(move |args: &[Value]| {
+        if let Some(code) = args.get(1).and_then(Value::as_str) {
+            submitted_capture.lock().unwrap().push(code.to_string());
+        }
+        Ok(Value::UNDEFINED)
+    });
+
+    let config = default_mock_config();
+    config.on("get", |args| {
+        let key = args.first().and_then(Value::as_str);
+        let default = args.get(1).cloned().unwrap_or(Value::UNDEFINED);
+        Ok(match key {
+            Some("full_refresh") => Value::from(true),
+            Some("on_schema_change") => Value::from("ignore"),
+            Some("incremental_strategy") => Value::from("merge"),
+            Some("indexes") => Value::from(Vec::<Value>::new()),
+            Some("contract") => {
+                Value::from_serialize(BTreeMap::from([("enforced", Value::from(false))]))
+            }
+            Some("meta") => Value::from_serialize(BTreeMap::<String, Value>::new()),
+            _ => default,
+        })
+    });
+
+    let model = Value::from_serialize(BTreeMap::from([
+        ("language", Value::from("python")),
+        ("alias", Value::from("orders")),
+        ("name", Value::from("orders")),
+        ("schema", Value::from("TEST_SCHEMA")),
+        ("database", Value::from("TEST_DB")),
+    ]));
+    let ctx = harness
+        .materialization_context("orders", "def model(dbt, session): pass")
+        .relation_type(RelationType::Table)
+        .config(Value::from_dyn_object(config))
+        .with("model", model)
+        .with("submit_python_job", submit_python_job)
+        .with("dbt_version", Value::from("2.0.0"))
+        .build();
+
+    harness
+        .render("{{ materialization_incremental_motherduck() }}", ctx)
+        .expect("new Python full-refresh incremental should render");
+
+    let codes = submitted.lock().unwrap();
+    assert_eq!(codes.len(), 1, "{codes:?}");
+    assert!(
+        codes[0].contains(
+            "create or replace table \"TEST_DB\".\"TEST_SCHEMA\".\"orders\" as select * from "
+        ),
+        "new full-refresh Python incremental must write target directly: {}",
+        codes[0]
+    );
+    assert!(
+        !codes[0].contains("orders__dbt_tmp"),
+        "must not strand data in intermediate relation when target does not exist: {}",
+        codes[0]
+    );
+    let sqls = executed_sql(harness.mock());
+    assert!(
+        sqls.iter()
+            .all(|sql| !sql.to_lowercase().contains("rename to")),
+        "no swap should run when existing_relation is none: {sqls:?}"
+    );
 }
