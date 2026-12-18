@@ -1251,7 +1251,7 @@ fn from_model_config_and_catalogs_default(
         (AdapterType::Bigquery, CatalogType::BiglakeMetastore) => {
             CatalogRelation::build_bigquery_biglake_with_catalogs(model, catalog, &catalog_name)
         }
-        (AdapterType::MotherDuck, CatalogType::MotherDuck) => {
+        (AdapterType::MotherDuck, CatalogType::MotherDuck | CatalogType::DuckLake) => {
             CatalogRelation::build_motherduck_with_catalogs(catalog, &catalog_name)
         }
         // Horizon/Unity are Iceberg REST under the hood; with duckdb 1.5.4's
@@ -1337,7 +1337,7 @@ fn from_model_config_and_catalogs_default(
         (AdapterType::MotherDuck, other) => Err(AdapterError::new(
             AdapterErrorKind::Configuration,
             format!(
-                "Catalog '{catalog_name}' has type '{}'; MotherDuck v2 mapping supports only 'motherduck'",
+                "Catalog '{catalog_name}' has type '{}'; MotherDuck v2 mapping supports only 'motherduck' and 'ducklake'",
                 other.as_str()
             ),
         )),
@@ -1535,7 +1535,7 @@ impl CatalogRelation {
             adapter_type: AdapterType::MotherDuck,
             catalog_name: Some(catalog_name.to_string()),
             integration_name: None,
-            catalog_type: CatalogType::MotherDuck,
+            catalog_type: catalog.catalog_type,
             table_format: catalog.table_format,
             file_format: None,
             external_volume: None,
@@ -3777,9 +3777,37 @@ catalogs:
         assert!(
             error
                 .to_string()
-                .contains("MotherDuck v2 mapping supports only 'motherduck'"),
+                .contains("MotherDuck v2 mapping supports only 'motherduck' and 'ducklake'"),
             "unexpected error: {error}"
         );
+    }
+
+    #[test]
+    fn motherduck_ducklake_catalog_builds_relation_in_catalog_database() {
+        let catalogs = load_catalogs_yaml(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      motherduck:
+        attach_database: dbt_fusion_hot_dog_lake
+        catalog_database: routed_lake
+"#,
+        );
+        let m = model(
+            AdapterType::MotherDuck,
+            json!({ "catalog_name": "hot_dog_lake" }),
+        );
+
+        let relation =
+            from_model_config_and_catalogs_default(AdapterType::MotherDuck, &m, Arc::new(catalogs))
+                .unwrap();
+
+        assert_eq!(relation.adapter_type, AdapterType::MotherDuck);
+        assert_eq!(relation.catalog_type, CatalogType::DuckLake);
+        assert_eq!(relation.catalog_database.as_deref(), Some("routed_lake"));
     }
 
     #[test]

@@ -51,11 +51,12 @@ fn catalog_attach_sql(view: &DbtCatalogsView<'_>) -> AdapterResult<Vec<CatalogAt
     let mut seen_aliases = HashMap::new();
     let mut statements = Vec::new();
 
-    for catalog in view
-        .catalogs
-        .iter()
-        .filter(|catalog| catalog.catalog_type == CatalogType::MotherDuck)
-    {
+    for catalog in &view.catalogs {
+        match catalog.catalog_type {
+            CatalogType::MotherDuck => {}
+            CatalogType::DuckLake if catalog.config_block("motherduck").is_some() => {}
+            _ => continue,
+        }
         let (database, alias) = attach_names(catalog)?;
         let collision_key = alias.to_lowercase();
         if let Some(prior) = seen_aliases.insert(collision_key, catalog.name) {
@@ -227,6 +228,48 @@ catalogs:
                 assert!(err.message().contains("collides case-insensitively"));
                 assert!(err.message().contains("first"));
                 assert!(err.message().contains("second"));
+            },
+        );
+    }
+
+    #[test]
+    fn catalog_attach_sql_attaches_motherduck_ducklake_and_skips_duckdb_only_ducklake() {
+        with_catalogs(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      motherduck:
+        attach_database: dbt_fusion_hot_dog_lake
+        catalog_database: hot_dog_lake
+  - name: local_ducklake
+    type: ducklake
+    table_format: default
+    config:
+      duckdb:
+        metadata_path: local.ducklake
+  - name: analytics
+    type: motherduck
+    table_format: default
+    config:
+      motherduck:
+        attach_database: warehouse
+        catalog_database: analytics
+"#,
+            |view| {
+                let statements = catalog_attach_sql(view).unwrap();
+                assert_eq!(
+                    statements
+                        .iter()
+                        .map(|statement| statement.sql.as_str())
+                        .collect::<Vec<_>>(),
+                    vec![
+                        r#"ATTACH IF NOT EXISTS 'md:dbt_fusion_hot_dog_lake' AS "hot_dog_lake""#,
+                        r#"ATTACH IF NOT EXISTS 'md:warehouse' AS "analytics""#,
+                    ]
+                );
             },
         );
     }

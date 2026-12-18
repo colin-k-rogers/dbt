@@ -497,12 +497,23 @@ impl CatalogsViewDuckDbExt for DbtCatalogsView<'_> {
     }
 
     fn table_format_for_database(&self, database: &str) -> Option<&'static str> {
+        if database.is_empty() {
+            return None;
+        }
         self.catalogs.iter().find_map(|catalog| {
-            let alias = catalog.resolved_attach_alias()?;
-            if !alias.eq_ignore_ascii_case(database) {
-                return None;
+            if catalog
+                .resolved_attach_alias()
+                .is_some_and(|alias| alias.eq_ignore_ascii_case(database))
+            {
+                return Some(catalog.physical_table_format().as_str());
             }
-            Some(catalog.physical_table_format().as_str())
+            if let Ok((attach_db, alias)) = crate::engine::motherduck::attach_names(catalog)
+                && (alias.eq_ignore_ascii_case(database)
+                    || attach_db.eq_ignore_ascii_case(database))
+            {
+                return Some(catalog.physical_table_format().as_str());
+            }
+            None
         })
     }
 }
@@ -1031,6 +1042,36 @@ catalogs:
                 assert_eq!(view.table_format_for_database("rest"), Some("iceberg"));
                 assert_eq!(view.table_format_for_database("remote_db"), Some("default"));
                 assert_eq!(view.table_format_for_database("missing"), None);
+            },
+        );
+    }
+
+    #[test]
+    fn table_format_for_database_resolves_motherduck_ducklake_names() {
+        with_view(
+            r#"
+catalogs:
+  - name: hot_dog_lake
+    type: ducklake
+    table_format: default
+    config:
+      motherduck:
+        attach_database: dbt_fusion_hot_dog_lake
+        catalog_database: routed_lake
+"#,
+            |view| {
+                assert_eq!(
+                    view.table_format_for_database("routed_lake"),
+                    Some("ducklake")
+                );
+                assert_eq!(
+                    view.table_format_for_database("dbt_fusion_hot_dog_lake"),
+                    Some("ducklake")
+                );
+                assert_eq!(
+                    view.table_format_for_database("md:dbt_fusion_hot_dog_lake"),
+                    None
+                );
             },
         );
     }
